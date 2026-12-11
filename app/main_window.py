@@ -9,16 +9,20 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
 )
 from PySide6.QtCore import (
-    Qt, QEvent, QPoint, QRect, QRectF, QUrl, QPropertyAnimation,
+    Qt, QEvent, QPoint, QRect, QRectF, QUrl, QAbstractNativeEventFilter,
+    QPropertyAnimation,
     QEasingCurve, QTimer, QThread, Signal, Slot,
 )
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
-from PySide6.QtGui import QPixmap, QColor, QIcon, QPainter, QPainterPath
+from PySide6.QtGui import (
+    QPixmap, QColor, QIcon, QPainter, QPainterPath, QKeySequence, QShortcut,
+)
 from shiboken6 import isValid
 
 from app.app_state import load_app_state, save_app_state
 from app.artwork_cache import ArtworkCache
 from app.branding import app_icon
+from app.media_keys import create_media_key_controller
 from app.player import Player
 from app.subsonic import SubsonicClient
 from app.settings import load_settings, save_theme
@@ -172,6 +176,7 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         self.player.duration_changed.connect(self.set_seek_bar_ranges)
         self.player.playback_state_changed.connect(self.update_play_buttons)
         self.player.track_changed.connect(self.on_track_changed)
+        self.player.media_player.errorOccurred.connect(self.on_media_player_error)
         self.taskbar_controls = None
         if os.name == "nt":
             try:
@@ -218,6 +223,28 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         application = QApplication.instance()
         if application is not None:
             application.installEventFilter(self)
+        self.media_key_controller = create_media_key_controller(self, self.player)
+        if self.media_key_controller:
+            self.media_key_controller.start()
+            if (
+                application is not None
+                and isinstance(
+                    self.media_key_controller, QAbstractNativeEventFilter
+                )
+            ):
+                application.installNativeEventFilter(
+                    self.media_key_controller
+                )
+        self.media_key_shortcuts = []
+        for key, callback in (
+            (Qt.Key.Key_MediaTogglePlayPause, self.player.toggle_play_pause),
+            (Qt.Key.Key_MediaPlay, self.player.play),
+            (Qt.Key.Key_MediaPause, self.player.pause),
+            (Qt.Key.Key_VolumeMute, self.toggle_mute),
+        ):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(callback)
+            self.media_key_shortcuts.append(shortcut)
         QTimer.singleShot(0, self.setup_taskbar_controls)
         QTimer.singleShot(0, self.load_visible_album_art)
         QTimer.singleShot(0, self.load_all_data)
@@ -235,6 +262,15 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
 
     def text(self, key, **values):
         return translate(self.language, key, **values)
+
+    @Slot(QMediaPlayer.Error, str)
+    def on_media_player_error(self, error, message):
+        logger.warning("Playback failed (%s): %s", error, message)
+        QMessageBox.warning(
+            self,
+            self.text("error"),
+            message or self.text("error"),
+        )
 
     def retranslate_ui(self):
         self.setWindowTitle("Symphonic")
@@ -254,6 +290,10 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         ):
             button.setText(self.text(key))
 
+        self.refresh_library_button.setToolTip(self.text("refresh_library"))
+        self.refresh_library_button.setAccessibleName(
+            self.text("refresh_library")
+        )
         self.shuffle_albums_button.setText(self.text("shuffle_albums"))
         self.clear_genre_filter_button.setText(self.text("clear"))
         selected_genre = self.genre_filter.currentText()
@@ -265,7 +305,6 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
                 self.genre_filter.setCurrentIndex(selected_index)
         self.genre_filter.blockSignals(False)
 
-        self.playlist_label.setText(self.text("playlists"))
         self.search_input.setPlaceholderText(self.text("search_library"))
         self.page_title.setText(
             self.text(
@@ -328,6 +367,11 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         self.btn_like.setToolTip(
             self.text("unlike") if self.btn_like.text() == "♥"
             else self.text("like")
+        )
+        self.big_play_button.setToolTip(
+            self.text("pause")
+            if self.player.media_player.playbackState() == QMediaPlayer.PlayingState
+            else self.text("play")
         )
         self.btn_lyrics.setToolTip(self.text("lyrics"))
         self.btn_shuffle.setToolTip(self.text("shuffle"))
@@ -705,6 +749,7 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
             self.open_settings()
             return
 
+        self.refresh_library_button.setEnabled(False)
         self.library_load_id += 1
         load_id = self.library_load_id
         client = self.client
@@ -741,6 +786,7 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
             )
             self._library_display_failure_id = request_id
             self.library_progress.hide()
+            self.refresh_library_button.setEnabled(True)
             self.retry_library_button.show()
             self.library_status.setText(self.text("library_load_failed_status"))
             QMessageBox.warning(
@@ -921,6 +967,7 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
             )
         )
         self.library_progress.hide()
+        self.refresh_library_button.setEnabled(True)
         self.retry_library_button.hide()
         self.populate_recently_played()
         self.update_resume_button()
@@ -943,6 +990,7 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         if request_id != self.library_load_id or client is not self.client:
             return
         self.library_progress.hide()
+        self.refresh_library_button.setEnabled(True)
         self.retry_library_button.show()
         self.library_status.setText(self.text("library_load_failed_status"))
         QMessageBox.warning(self, self.text("library_load_failed"), message)
@@ -1063,7 +1111,19 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
 
     def save_volume_state(self, volume):
         self.app_state["volume"] = volume
+        if volume > 0:
+            self._volume_before_mute = volume
         self.save_current_app_state()
+
+    def toggle_mute(self):
+        current_volume = self.volume_slider.value()
+        if current_volume:
+            self._volume_before_mute = current_volume
+            self.volume_slider.setValue(0)
+        else:
+            self.volume_slider.setValue(
+                max(1, getattr(self, "_volume_before_mute", 50))
+            )
 
     def update_resume_button(self):
         song_id = self.app_state.get("last_track_id")
@@ -1081,6 +1141,15 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
         application = QApplication.instance()
         if application is not None:
             application.removeEventFilter(self)
+            if isinstance(
+                getattr(self, "media_key_controller", None),
+                QAbstractNativeEventFilter,
+            ):
+                application.removeNativeEventFilter(
+                    self.media_key_controller
+                )
+        if getattr(self, "media_key_controller", None):
+            self.media_key_controller.close()
         if self.taskbar_controls:
             application = QApplication.instance()
             if application is not None:

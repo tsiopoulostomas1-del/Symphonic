@@ -13,10 +13,11 @@ window file focused on wiring and navigation.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QTableWidgetItem, QListWidgetItem,
 )
-from PySide6.QtCore import Qt, QUrl, QTime, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QSize, QUrl, QTime, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QColor, QPainter, QPainterPath
 from PySide6.QtNetwork import QNetworkRequest, QNetworkReply
 
+from app.artwork import rounded_square_pixmap
 from app.services import (
     LyricLabel,
     fetch_artist_bio_from_lastfm,
@@ -150,23 +151,14 @@ class Views:
         """Draw a downloaded cover art into the given label with rounded corners."""
         if reply.error() == QNetworkReply.NoError:
             pixmap = QPixmap()
-            pixmap.loadFromData(reply.readAll())
-            w, h = label.width(), label.height()
-            scaled = pixmap.scaled(
-                w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-            )
-            rounded = QPixmap(scaled.size())
-            rounded.fill(Qt.transparent)
-
-            painter = QPainter(rounded)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded.rect(), 10, 10)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled)
-            painter.end()
-
-            label.setPixmap(rounded)
+            if pixmap.loadFromData(reply.readAll()):
+                label.setPixmap(
+                    rounded_square_pixmap(
+                        pixmap,
+                        QSize(label.width(), label.height()),
+                        10,
+                    )
+                )
         reply.deleteLater()
 
     # -----------------------------------------------------------------
@@ -264,20 +256,10 @@ class Views:
         reply = w.sender()
         if reply.error() == QNetworkReply.NoError:
             pixmap = QPixmap()
-            pixmap.loadFromData(reply.readAll())
-            scaled = pixmap.scaled(
-                200, 200, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-            )
-            rounded = QPixmap(scaled.size())
-            rounded.fill(Qt.transparent)
-            painter = QPainter(rounded)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded.rect(), 12, 12)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled)
-            painter.end()
-            w.ad_art.setPixmap(rounded)
+            if pixmap.loadFromData(reply.readAll()):
+                w.ad_art.setPixmap(
+                    rounded_square_pixmap(pixmap, QSize(200, 200), 12)
+                )
         reply.deleteLater()
 
     def play_album_from_start(self):

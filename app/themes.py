@@ -61,7 +61,7 @@ QHeaderView::section { background-color: #F4F6FA; color: #657286; }
 }
 #nowPlayingBar { border-top-color: #D5DCE7; }
 #npArtistBtn, #smallCtrlBtn, #controlBtn { color: #657286; }
-#timeLabel, #playlistLabel, #adMeta, #artBio, #pdType, #pdMeta,
+#timeLabel, #adMeta, #artBio, #pdType, #pdMeta,
 #inputLabel { color: #657286; }
 #controlBtn:hover, #smallCtrlBtn:hover, #likeBtn:hover,
 #albumTrackLikeBtn:hover { color: #263244; }

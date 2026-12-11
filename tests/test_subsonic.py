@@ -1,4 +1,6 @@
 import ctypes
+import os
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -7,14 +9,20 @@ from PySide6.QtCore import QBuffer, QIODevice, QPropertyAnimation, QSize, Qt
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
-    QWidget,
+    QApplication, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+    QSlider, QTableWidget, QWidget,
 )
 
+from app.artwork import rounded_square_pixmap
 from app.player import Player
 from app.services import fetch_artist_bio_from_lastfm
 from app.subsonic import SubsonicClient
 from app.main_window import ARTIST_COVER_ROLE, LibraryLoader, MainWindow
+from app.media_keys import (
+    WM_HOTKEY,
+    WindowsMediaKeys,
+    _HotkeyMessage,
+)
 from app.window_library import ArtistDetailsLoader, MainWindowLibrary, SearchLoader
 from app.window_playback import MainWindowPlayback
 from app.window_ui import MainWindowUI
@@ -136,33 +144,217 @@ class SubsonicClientTests(unittest.TestCase):
     def test_album_song_like_updates_local_state_after_server_success(self):
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
-        song = {"id": "song-1"}
+        song = {"id": 1}
         button = QPushButton("♡")
+        playbar_button = QPushButton("♡")
         window = SimpleNamespace(
             client=Mock(),
             current_album_songs=[song],
             songs_data=[song],
             liked_songs_data=[],
-            current_song_id=None,
+            current_song_id="1",
             ad_table=Mock(),
+            btn_like=playbar_button,
+            accent_color="#00E5FF",
+            text=lambda key: key,
+        )
+        window.set_playbar_like_state = (
+            lambda is_liked:
+                MainWindowPlayback.set_playbar_like_state(window, is_liked)
         )
         window.ad_table.cellWidget.return_value = button
 
         MainWindowLibrary.toggle_album_song_like(window, 0)
 
-        window.client.star_song.assert_called_once_with("song-1", True)
+        window.client.star_song.assert_called_once_with(1, True)
         self.assertTrue(song["starred"])
         self.assertEqual(window.liked_songs_data, [song])
         self.assertEqual(button.text(), "♥")
+        self.assertEqual(playbar_button.text(), "♥")
 
         MainWindowLibrary.toggle_album_song_like(window, 0)
 
         window.client.star_song.assert_has_calls(
-            [call("song-1", True), call("song-1", False)]
+            [call(1, True), call(1, False)]
         )
         self.assertNotIn("starred", song)
         self.assertEqual(window.liked_songs_data, [])
         self.assertEqual(button.text(), "♡")
+        self.assertEqual(playbar_button.text(), "♡")
+
+    def test_liked_song_table_loads_rounded_album_art(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        image = QPixmap(8, 8)
+        image.fill(Qt.red)
+        buffer = QBuffer()
+        self.assertTrue(buffer.open(QIODevice.WriteOnly))
+        self.assertTrue(image.save(buffer, "PNG"))
+        image_data = bytes(buffer.data())
+        song = {
+            "id": "song-1",
+            "title": "Title",
+            "artist": "Artist",
+            "duration": 120,
+            "coverArt": "cover-1",
+        }
+        table = QTableWidget(0, 4)
+        window = SimpleNamespace(
+            client=Mock(get_starred_songs=Mock(return_value=[song])),
+            liked_songs_data=[],
+            pd_meta=QLabel(),
+            pd_table=table,
+            showing_liked_songs=True,
+            content_stack=SimpleNamespace(currentIndex=lambda: 7),
+            text=lambda key, **values: (
+                f"{values['count']} songs" if key == "songs_count" else key
+            ),
+        )
+        window._set_liked_song_artwork = (
+            lambda data, song_id:
+                MainWindowLibrary._set_liked_song_artwork(
+                    window, data, song_id
+                )
+        )
+        window.load_cover_art = (
+            lambda cover_id, size, callback: callback(image_data)
+        )
+
+        MainWindowLibrary.load_liked_songs(window)
+
+        item = table.item(0, 1)
+        self.assertEqual(item.text(), "Title")
+        self.assertFalse(item.icon().isNull())
+        cover = item.icon().pixmap(QSize(40, 40))
+        self.assertEqual(cover.toImage().pixelColor(0, 0).alpha(), 0)
+        self.assertEqual(table.rowHeight(0), 52)
+
+    def test_now_playing_overlay_play_button_tracks_player_state(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        window = SimpleNamespace(
+            btn_play=QPushButton(),
+            big_play_button=QPushButton(),
+            text=lambda key: key,
+            taskbar_controls=None,
+        )
+
+        MainWindowPlayback.update_play_buttons(
+            window, QMediaPlayer.PlayingState
+        )
+
+        self.assertEqual(window.btn_play.text(), "❚❚")
+        self.assertEqual(window.big_play_button.text(), "❚❚")
+        self.assertEqual(window.big_play_button.toolTip(), "pause")
+
+        MainWindowPlayback.update_play_buttons(
+            window, QMediaPlayer.PausedState
+        )
+
+        self.assertEqual(window.btn_play.text(), "▶")
+        self.assertEqual(window.big_play_button.text(), "▶")
+        self.assertEqual(window.big_play_button.toolTip(), "play")
+
+    def test_toggle_mute_only_changes_app_volume_and_restores_it(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        slider = QSlider()
+        slider.setValue(68)
+        window = SimpleNamespace(
+            volume_slider=slider,
+            _volume_before_mute=50,
+        )
+
+        MainWindow.toggle_mute(window)
+
+        self.assertEqual(slider.value(), 0)
+
+        MainWindow.toggle_mute(window)
+
+        self.assertEqual(slider.value(), 68)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux MPRIS support")
+    def test_linux_mpris_routes_play_pause_to_player(self):
+        from PySide6.QtDBus import QDBusConnection, QDBusMessage
+
+        from app.media_keys import LinuxMprisService
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        connection = QDBusConnection.sessionBus()
+        if not connection.isConnected():
+            self.skipTest("No session D-Bus is available.")
+
+        player = Mock()
+        player.media_player = Mock()
+        player.media_player.playbackState.return_value = QMediaPlayer.StoppedState
+        player.media_player.position.return_value = 0
+        player.media_player.duration.return_value = 0
+        player.current_index = -1
+        player.queue = []
+        player.playback_state_changed = Mock()
+        player.track_changed = Mock()
+        window = Mock()
+        window.volume_slider.value.return_value = 50
+        service = LinuxMprisService(window, player)
+        service.SERVICE = (
+            f"org.mpris.MediaPlayer2.symphonic.test{os.getpid()}"
+        )
+        self.addCleanup(service.close)
+        self.assertTrue(service.start())
+
+        message = QDBusMessage.createMethodCall(
+            service.SERVICE,
+            service.PATH,
+            service.PLAYER_INTERFACE,
+            "PlayPause",
+        )
+        self.assertTrue(service.handleMessage(message, connection))
+        player.toggle_play_pause.assert_called_once_with()
+        self.assertIn(
+            "mpris:trackid",
+            service._properties(service.PLAYER_INTERFACE)["Metadata"],
+        )
+
+    def test_windows_media_hotkeys_dispatch_and_unregister(self):
+        user32 = Mock()
+        user32.RegisterHotKey.return_value = True
+        player = SimpleNamespace(
+            toggle_play_pause=Mock(),
+            play=Mock(),
+            pause=Mock(),
+        )
+        toggle_mute = Mock()
+
+        with patch(
+            "app.media_keys.ctypes.WinDLL",
+            return_value=user32,
+            create=True,
+        ):
+            controller = WindowsMediaKeys(player, toggle_mute)
+            controller.start()
+            message = _HotkeyMessage()
+            message.message = WM_HOTKEY
+            message.wParam = 1
+            self.assertTrue(
+                controller.nativeEventFilter(
+                    b"windows_generic_MSG",
+                    ctypes.addressof(message),
+                )
+            )
+            message.wParam = 4
+            self.assertTrue(
+                controller.nativeEventFilter(
+                    b"windows_generic_MSG",
+                    ctypes.addressof(message),
+                )
+            )
+            controller.close()
+
+        player.toggle_play_pause.assert_called_once_with()
+        toggle_mute.assert_called_once_with()
+        self.assertEqual(user32.RegisterHotKey.call_count, 4)
+        self.assertEqual(user32.UnregisterHotKey.call_count, 4)
 
     def test_player_fades_pause_and_resume_without_changing_user_volume(self):
         self.assertIsNotNone(QApplication.instance() or QApplication([]))
@@ -519,6 +711,54 @@ class SubsonicClientTests(unittest.TestCase):
         player.set_queue.assert_not_called()
         player.play_index.assert_not_called()
 
+    def test_play_songs_reports_queue_errors_without_raising(self):
+        player = Mock()
+        player.set_queue.side_effect = KeyError("id")
+        window = SimpleNamespace(
+            player=player,
+            client=Mock(),
+            text=lambda key: key,
+        )
+
+        with self.assertLogs("app.window_playback", level="ERROR") as logs:
+            with patch("app.window_playback.QMessageBox.warning") as warning:
+                MainWindowPlayback.play_songs(window, [{"id": "song-1"}], 0)
+
+        warning.assert_called_once()
+        self.assertIn("Could not start playback", logs.output[0])
+        player.play_index.assert_not_called()
+
+    def test_player_queue_rejects_missing_song_id_without_replacing_queue(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        player = Player()
+        player.queue = [{"url": "existing", "song_data": {"id": "existing"}}]
+        client = Mock()
+        client.get_stream_url.return_value = "stream-url"
+
+        with self.assertRaisesRegex(ValueError, "server ID"):
+            player.set_queue(
+                [{"id": "valid"}, {"title": "Missing ID"}],
+                client,
+            )
+
+        self.assertEqual(
+            player.queue,
+            [{"url": "existing", "song_data": {"id": "existing"}}],
+        )
+
+    def test_rounded_square_pixmap_crops_before_rounding(self):
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        image = QPixmap(80, 40)
+        image.fill(Qt.red)
+
+        rounded = rounded_square_pixmap(image, QSize(40, 40), 8)
+
+        self.assertEqual(rounded.size(), QSize(40, 40))
+        self.assertEqual(rounded.toImage().pixelColor(0, 0).alpha(), 0)
+        self.assertEqual(rounded.toImage().pixelColor(20, 20).alpha(), 255)
+
     def test_album_rerender_stops_running_click_animations(self):
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
@@ -577,6 +817,8 @@ class SubsonicClientTests(unittest.TestCase):
         self.assertIn("Matched album", item.text())
         self.assertFalse(item.icon().isNull())
         self.assertEqual(item.data(Qt.UserRole), song)
+        icon_pixmap = item.icon().pixmap(QSize(56, 56))
+        self.assertEqual(icon_pixmap.toImage().pixelColor(0, 0).alpha(), 0)
 
     def test_stale_search_artwork_is_ignored(self):
         app = QApplication.instance() or QApplication([])
@@ -603,6 +845,7 @@ class SubsonicClientTests(unittest.TestCase):
             client=client,
             _apply_library_data=Mock(side_effect=RuntimeError("bad data")),
             library_progress=Mock(),
+            refresh_library_button=Mock(),
             retry_library_button=Mock(),
             library_status=Mock(),
             text=lambda key: key,
@@ -615,6 +858,7 @@ class SubsonicClientTests(unittest.TestCase):
             MainWindow.on_library_loaded(window, 1, client, {"albums": []})
 
         window.library_progress.hide.assert_called_once_with()
+        window.refresh_library_button.setEnabled.assert_called_once_with(True)
         window.retry_library_button.show.assert_called_once_with()
         self.assertEqual(window._library_display_failure_id, 1)
         log_error.assert_called_once()

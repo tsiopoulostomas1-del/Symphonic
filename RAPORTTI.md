@@ -230,3 +230,17 @@ virhetilanteiden käsittelyä.
 - Last.fm-yhteys käyttää HTTPS:ää. Salaamatonta Navidrome HTTP-yhteyttä
   käytettäessä käyttäjältä pyydetään vahvistus.
 - Testit: 23 testiä läpäisi ajon.
+
+### 11.12.2026
+
+    OSA 13
+
+Korjattu muutama bugi & error ja myös lisätty muutama asia, kuten:
+
+- Jos tykkäät kappaleesta esim playbarissa, se synkronoituu myös Albumin tietojen kanssa.
+
+- Ennen jos haki kappaleen ja kaksoisklikkasi jotta se soisi, välillä sovellus kaatui ilmoittamatta asiasta. Nyt korjattu.
+
+- Korjattu albumien kuvien muotoilua.
+
+- Lisätty Windows ja Linux tuki Play, pause, next, previous näppäinten toimiminen näppäimistöön.

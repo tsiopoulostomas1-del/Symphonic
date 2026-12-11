@@ -61,6 +61,23 @@ QWidget {
     border-radius: 3px;
 }
 
+#refreshLibraryButton {
+    background: transparent;
+    border: 1px solid #2A303C;
+    border-radius: 16px;
+    color: #94A3B8;
+    font-size: 18px;
+}
+
+#refreshLibraryButton:hover {
+    color: #00E5FF;
+    border-color: #00E5FF;
+}
+
+#refreshLibraryButton:disabled {
+    color: #64748B;
+}
+
 #pageTitle {
     font-size: 28px;
     font-weight: bold;
@@ -483,16 +500,6 @@ QMenu::item:selected {
 }
 #albumTrackLikeBtn:hover {
     color: #FFFFFF;
-}
-
-#playlistLabel {
-    color: #64748B;
-    font-size: 11px;
-    font-weight: bold;
-    margin-top: 15px;
-    margin-bottom: 5px;
-    margin-left: 10px;
-    background: transparent;
 }
 
 #sidebarPlaylists {

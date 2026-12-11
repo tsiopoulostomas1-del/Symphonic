@@ -54,18 +54,12 @@ class MainWindowUI:
         self.btn_nav_nowplaying.clicked.connect(lambda: self.open_now_playing_view(None))
         self.btn_nav_recent.clicked.connect(lambda: self.switch_view(8))
         
-        sidebar_layout.addSpacing(20)
-        
         self.btn_liked_songs = QPushButton(self.text("liked_songs"))
         self.btn_liked_songs.setObjectName("navButton")
         self.btn_liked_songs.setCursor(Qt.PointingHandCursor)
         self.btn_liked_songs.clicked.connect(self.open_liked_songs)
         sidebar_layout.addWidget(self.btn_liked_songs)
-        
-        self.playlist_label = QLabel(self.text("playlists"))
-        self.playlist_label.setObjectName("playlistLabel")
-        sidebar_layout.addWidget(self.playlist_label)
-        
+
         self.playlists_list = QListWidget()
         self.playlists_list.setObjectName("sidebarPlaylists")
         self.playlists_list.setStyleSheet("background: transparent; border: none; outline: none;")
@@ -129,6 +123,15 @@ class MainWindowUI:
         self.library_status = QLabel(self.text("preparing_library"))
         self.library_status.setObjectName("libraryStatus")
         self.library_status.setMinimumWidth(210)
+        self.refresh_library_button = QPushButton("↻")
+        self.refresh_library_button.setObjectName("refreshLibraryButton")
+        self.refresh_library_button.setFixedSize(32, 32)
+        self.refresh_library_button.setCursor(Qt.PointingHandCursor)
+        self.refresh_library_button.setToolTip(self.text("refresh_library"))
+        self.refresh_library_button.setAccessibleName(
+            self.text("refresh_library")
+        )
+        self.refresh_library_button.clicked.connect(self.load_all_data)
         self.library_progress = QProgressBar()
         self.library_progress.setObjectName("libraryProgress")
         self.library_progress.setRange(0, 0)
@@ -141,6 +144,7 @@ class MainWindowUI:
         self.retry_library_button.hide()
         top_bar.addWidget(self.library_progress)
         top_bar.addWidget(self.library_status)
+        top_bar.addWidget(self.refresh_library_button)
         top_bar.addWidget(self.retry_library_button)
         
         content_layout.addLayout(top_bar)
@@ -495,6 +499,14 @@ class MainWindowUI:
         self.big_artist.setObjectName("bigArtist")
         self.big_artist.setAlignment(Qt.AlignCenter)
         np_over_layout.addWidget(self.big_artist)
+
+        self.big_play_button = QPushButton("▶")
+        self.big_play_button.setObjectName("playBtn")
+        self.big_play_button.setFixedSize(48, 48)
+        self.big_play_button.setCursor(Qt.PointingHandCursor)
+        self.big_play_button.setToolTip(self.text("play"))
+        self.big_play_button.clicked.connect(self.player.toggle_play_pause)
+        np_over_layout.addWidget(self.big_play_button, alignment=Qt.AlignCenter)
         
         big_seek_widget = QWidget()
         big_seek_layout = QHBoxLayout(big_seek_widget)

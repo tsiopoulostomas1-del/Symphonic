@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, QTime, QThread, QTimer, Signal, Slot
 from PySide6.QtCore import QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QColor, QPainter, QPainterPath, QIcon
+from app.artwork import rounded_square_pixmap
 from app.services import fetch_artist_bio_from_lastfm
 from app.subsonic import SubsonicClient
 from app.translations import translate
@@ -177,17 +178,54 @@ class MainWindowLibrary:
         
         self.pd_table.setRowCount(0)
         self.pd_table.setRowCount(len(self.liked_songs_data))
-        
+        self.pd_table.setIconSize(QSize(44, 44))
+
         for row, song in enumerate(self.liked_songs_data):
-            self.pd_table.setItem(row, 0, QTableWidgetItem(str(row+1)))
+            self.pd_table.setRowHeight(
+                row,
+                max(
+                    self.pd_table.verticalHeader().defaultSectionSize(),
+                    52,
+                ),
+            )
+            self.pd_table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
             self.pd_table.setItem(
-                row, 1, QTableWidgetItem(song.get("title", self.text("unknown")))
+                row,
+                1,
+                QTableWidgetItem(song.get("title", self.text("unknown"))),
             )
             self.pd_table.setItem(
                 row, 2, QTableWidgetItem(song.get("artist", self.text("unknown")))
             )
             dur_str = QTime(0, 0).addSecs(song.get("duration", 0)).toString("m:ss")
             self.pd_table.setItem(row, 3, QTableWidgetItem(dur_str))
+            if cover_id := song.get("coverArt"):
+                self.load_cover_art(
+                    str(cover_id),
+                    64,
+                    lambda data, song_id=song.get("id"):
+                        self._set_liked_song_artwork(data, song_id),
+                )
+
+    def _set_liked_song_artwork(self, data, song_id):
+        if (
+            not data
+            or not self.showing_liked_songs
+            or self.content_stack.currentIndex() != 7
+        ):
+            return
+
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return
+        icon = QIcon(rounded_square_pixmap(pixmap, QSize(40, 40), 6))
+        for row, song in enumerate(self.liked_songs_data):
+            if str(song.get("id")) == str(song_id):
+                item = self.pd_table.item(row, 1)
+                if item:
+                    item.setIcon(icon)
+                return
+
     def on_playlist_clicked(self, item):
         if not self.client:
             QMessageBox.information(
@@ -222,6 +260,10 @@ class MainWindowLibrary:
         self.pd_table.setRowCount(len(self.current_playlist_songs))
         
         for row, song in enumerate(self.current_playlist_songs):
+            self.pd_table.setRowHeight(
+                row,
+                self.pd_table.verticalHeader().defaultSectionSize(),
+            )
             self.pd_table.setItem(row, 0, QTableWidgetItem(str(row+1)))
             self.pd_table.setItem(
                 row, 1, QTableWidgetItem(song.get("title", self.text("unknown")))
@@ -250,16 +292,7 @@ class MainWindowLibrary:
             QMessageBox.warning(self, self.text("like_failed"), str(exc))
             return
 
-        if should_star:
-            self.btn_like.setText("♥")
-            self.btn_like.setToolTip(self.text("unlike"))
-            self.btn_like.setStyleSheet(
-                f"color: {self.accent_color}; font-size: 20px;"
-            )
-        else:
-            self.btn_like.setText("♡")
-            self.btn_like.setToolTip(self.text("like"))
-            self.btn_like.setStyleSheet("color: #94A3B8; font-size: 20px;")
+        self.set_playbar_like_state(should_star)
     def add_album_card(self, album, grid, row, col):
         card = QWidget()
         card.setObjectName("albumCard")
@@ -418,16 +451,8 @@ class MainWindowLibrary:
                     liked for liked in self.liked_songs_data
                     if liked.get("id") != song_id
                 ]
-            if song_id == self.current_song_id:
-                self.btn_like.setText("♥" if should_star else "♡")
-                self.btn_like.setToolTip(
-                    self.text("unlike") if should_star else self.text("like")
-                )
-                self.btn_like.setStyleSheet(
-                    f"color: {self.accent_color}; font-size: 20px;"
-                    if should_star
-                    else "color: #94A3B8; font-size: 20px;"
-                )
+            if str(song_id) == str(self.current_song_id):
+                self.set_playbar_like_state(should_star)
 
         button = self.ad_table.cellWidget(row, 3)
         if button:
@@ -447,20 +472,12 @@ class MainWindowLibrary:
             return
         if data:
             pixmap = QPixmap()
-            pixmap.loadFromData(data)
-            
-            scaled_pixmap = pixmap.scaled(200, 200, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            rounded = QPixmap(scaled_pixmap.size())
-            rounded.fill(Qt.transparent)
-            painter = QPainter(rounded)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded.rect(), 12, 12)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled_pixmap)
-            painter.end()
-            
-            self.ad_art.setPixmap(rounded)
+            if pixmap.loadFromData(data):
+                self.ad_art.setPixmap(
+                    rounded_square_pixmap(pixmap, QSize(200, 200), 12)
+                )
+            else:
+                self.ad_art.clear()
         else:
             self.ad_art.clear()
     def play_current_album(self):
@@ -610,24 +627,16 @@ class MainWindowLibrary:
     def on_album_art_downloaded(self, data, label):
         if data:
             pixmap = QPixmap()
-            pixmap.loadFromData(data)
-            
-            w = label.width()
-            h = label.height()
-            
-            scaled_pixmap = pixmap.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            rounded = QPixmap(scaled_pixmap.size())
-            rounded.fill(Qt.transparent)
-
-            painter = QPainter(rounded)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded.rect(), 10, 10) 
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled_pixmap)
-            painter.end()
-
-            label.setPixmap(rounded)
+            if pixmap.loadFromData(data):
+                label.setPixmap(
+                    rounded_square_pixmap(
+                        pixmap,
+                        QSize(label.width(), label.height()),
+                        10,
+                    )
+                )
+            else:
+                label.clear()
         else:
             label.clear()
     def on_artist_double_clicked(self, item):
@@ -690,11 +699,7 @@ class MainWindowLibrary:
         if not pixmap.loadFromData(data):
             return
 
-        icon = QIcon(
-            pixmap.scaled(
-                56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation
-            )
-        )
+        icon = QIcon(rounded_square_pixmap(pixmap, QSize(56, 56), 6))
         for row in range(self.search_results_list.count()):
             item = self.search_results_list.item(row)
             song = item.data(Qt.UserRole)

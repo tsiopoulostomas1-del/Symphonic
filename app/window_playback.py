@@ -1,16 +1,22 @@
 import re
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSlider,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QMessageBox,
     QListWidgetItem, QSizePolicy,
     QTableWidgetItem,
 )
-from PySide6.QtCore import Qt, QTime, QTimer, QThread, Signal, Slot
-from PySide6.QtGui import QPixmap, QColor, QPainter, QPainterPath, QFontMetrics
+from PySide6.QtCore import Qt, QSize, QTime, QTimer, QThread, Signal, Slot
+from PySide6.QtGui import QPixmap, QColor, QFontMetrics
 from PySide6.QtMultimedia import QMediaPlayer
 
+import logging
+
+from app.artwork import rounded_square_pixmap
 from app.services import fetch_lyrics_from_lrclib, fetch_lyrics_from_lyrics_ovh
 from app.widgets.seek_slider import ClickSeekSlider
+
+
+logger = logging.getLogger(__name__)
 
 
 class LyricLabel(QLabel):
@@ -202,6 +208,7 @@ class MainWindowPlayback:
         except (TypeError, ValueError):
             saved_volume = 50
         self.volume_slider.setValue(max(0, min(saved_volume, 100)))
+        self._volume_before_mute = saved_volume if saved_volume > 0 else 50
         self.player.set_volume(self.volume_slider.value())
         self.volume_slider.setFixedWidth(100)
         self.volume_slider.valueChanged.connect(self.player.set_volume)
@@ -383,10 +390,22 @@ class MainWindowPlayback:
         self.now_playing_overlay.hide()
         self.update_active_navigation(self.content_stack.currentIndex())
     def play_songs(self, songs_list, start_index):
-        if not songs_list or not 0 <= start_index < len(songs_list):
+        if (
+            not songs_list
+            or not isinstance(start_index, int)
+            or not 0 <= start_index < len(songs_list)
+        ):
             return
-        self.player.set_queue(songs_list, self.client)
-        self.player.play_index(start_index)
+        try:
+            self.player.set_queue(songs_list, self.client)
+            self.player.play_index(start_index)
+        except Exception as exc:
+            logger.exception("Could not start playback for the selected song.")
+            QMessageBox.warning(
+                self,
+                self.text("error"),
+                str(exc) or self.text("error"),
+            )
     def populate_recently_played(self):
         self.recent_list.clear()
         self.recently_played = [
@@ -492,16 +511,7 @@ class MainWindowPlayback:
         self.big_time_total.setText(QTime(0, 0).addSecs(dur_sec).toString("m:ss"))
         self.big_time_current.setText("0:00")
 
-        if song.get("starred"):
-            self.btn_like.setText("♥")
-            self.btn_like.setToolTip(self.text("unlike"))
-            self.btn_like.setStyleSheet(
-                f"color: {self.accent_color}; font-size: 20px;"
-            )
-        else:
-            self.btn_like.setText("♡")
-            self.btn_like.setToolTip(self.text("like"))
-            self.btn_like.setStyleSheet("color: #94A3B8; font-size: 20px;")
+        self.set_playbar_like_state(bool(song.get("starred")))
             
         if self.lyrics_overlay.isVisible():
             self.fetch_lyrics(song.get("title", ""), song.get("artist", ""))
@@ -525,31 +535,16 @@ class MainWindowPlayback:
             return
         if data:
             pixmap = QPixmap()
-            pixmap.loadFromData(data)
-            
-            scaled_small = pixmap.scaled(56, 56, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            rounded_small = QPixmap(scaled_small.size())
-            rounded_small.fill(Qt.transparent)
-            painter = QPainter(rounded_small)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded_small.rect(), 6, 6)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled_small)
-            painter.end()
-            self.art_label.setPixmap(rounded_small)
-
-            scaled_big = pixmap.scaled(360, 360, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            rounded_big = QPixmap(scaled_big.size())
-            rounded_big.fill(Qt.transparent)
-            painter = QPainter(rounded_big)
-            painter.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addRoundedRect(rounded_big.rect(), 16, 16)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, scaled_big)
-            painter.end()
-            self.big_art.setPixmap(rounded_big)
+            if pixmap.loadFromData(data):
+                self.art_label.setPixmap(
+                    rounded_square_pixmap(pixmap, QSize(56, 56), 6)
+                )
+                self.big_art.setPixmap(
+                    rounded_square_pixmap(pixmap, QSize(360, 360), 16)
+                )
+            else:
+                self.art_label.clear()
+                self.big_art.clear()
             
         else:
             self.art_label.clear()
@@ -596,11 +591,23 @@ class MainWindowPlayback:
         self.time_total.setText(total_time)
         self.big_time_total.setText(total_time)
     def update_play_buttons(self, state):
-        self.btn_play.setText("❚❚" if state == QMediaPlayer.PlayingState else "▶")
-        self.btn_play.setToolTip(
-            self.text("pause")
-            if state == QMediaPlayer.PlayingState
-            else self.text("play")
-        )
+        playing = state == QMediaPlayer.PlayingState
+        text = "❚❚" if playing else "▶"
+        tooltip = self.text("pause") if playing else self.text("play")
+        self.btn_play.setText(text)
+        self.btn_play.setToolTip(tooltip)
+        self.big_play_button.setText(text)
+        self.big_play_button.setToolTip(tooltip)
         if self.taskbar_controls:
-            self.taskbar_controls.set_playing(state == QMediaPlayer.PlayingState)
+            self.taskbar_controls.set_playing(playing)
+
+    def set_playbar_like_state(self, is_liked):
+        self.btn_like.setText("♥" if is_liked else "♡")
+        self.btn_like.setToolTip(
+            self.text("unlike") if is_liked else self.text("like")
+        )
+        self.btn_like.setStyleSheet(
+            f"color: {self.accent_color}; font-size: 20px;"
+            if is_liked
+            else "color: #94A3B8; font-size: 20px;"
+        )

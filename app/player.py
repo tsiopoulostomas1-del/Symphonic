@@ -43,10 +43,18 @@ class Player(QObject):
 
     def set_queue(self, songs_list: list, client):
         """Replaces the entire queue with a new list of songs."""
-        self.queue = []
+        queue = []
         for song in songs_list:
-            url = client.get_stream_url(song["id"])
-            self.queue.append({"url": url, "song_data": song})
+            if not isinstance(song, dict):
+                raise ValueError("Song data is invalid.")
+            song_id = song.get("id")
+            if song_id is None or (
+                isinstance(song_id, str) and not song_id.strip()
+            ):
+                raise ValueError("Song is missing its server ID.")
+            url = client.get_stream_url(song_id)
+            queue.append({"url": url, "song_data": song})
+        self.queue = queue
         self.current_index = -1
 
     def add_to_queue(self, song: dict, client, play_next: bool = False):
@@ -94,6 +102,20 @@ class Player(QObject):
                 self._start_volume_fade(0.0, pause_after=True)
         else:
             self._play_with_fade(was_playing=False)
+
+    def play(self):
+        if self._pause_after_fade:
+            self._start_volume_fade(1.0)
+        else:
+            self._play_with_fade(
+                self.media_player.playbackState() == QMediaPlayer.PlayingState
+            )
+
+    def pause(self):
+        if self.media_player.playbackState() != QMediaPlayer.PlayingState:
+            self.media_player.pause()
+        elif not self._pause_after_fade:
+            self._start_volume_fade(0.0, pause_after=True)
 
     def _play_with_fade(self, was_playing: bool):
         should_fade_in = not was_playing or self._pause_after_fade
