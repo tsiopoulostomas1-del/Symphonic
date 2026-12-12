@@ -5,8 +5,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QSizePolicy,
     QTableWidgetItem,
 )
-from PySide6.QtCore import Qt, QSize, QTime, QTimer, QThread, Signal, Slot
-from PySide6.QtGui import QPixmap, QColor, QFontMetrics
+from PySide6.QtCore import Qt, QSize, QTime, QTimer, QThread, Signal, Slot, QEvent, QObject
+from PySide6.QtGui import QPixmap, QColor, QFontMetrics, QIcon, QIcon, QPainter
 from PySide6.QtMultimedia import QMediaPlayer
 
 import logging
@@ -17,6 +17,35 @@ from app.widgets.seek_slider import ClickSeekSlider
 
 
 logger = logging.getLogger(__name__)
+
+def _colored_icon(path, color, hover_color, size=20):
+    from PySide6.QtSvg import QSvgRenderer
+    from PySide6.QtGui import QPainter, QPixmap
+    from PySide6.QtCore import Qt
+    renderer = QSvgRenderer(str(path))
+    if not renderer.isValid():
+        return QIcon()
+    rs = size * 4
+    def render(col):
+        pm = QPixmap(rs, rs)
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        renderer.render(painter)
+        painter.end()
+        tinted = QPixmap(pm.size())
+        tinted.fill(Qt.transparent)
+        p2 = QPainter(tinted)
+        p2.drawPixmap(0, 0, pm)
+        p2.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        p2.fillRect(tinted.rect(), QColor(col))
+        p2.end()
+        return tinted.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    icon = QIcon()
+    icon.addPixmap(render(color), QIcon.Normal)
+    icon.addPixmap(render(hover_color), QIcon.Active)
+    return icon
 
 
 class LyricLabel(QLabel):
@@ -60,6 +89,21 @@ class ScrobbleWorker(QThread):
     def run(self):
         self.client.scrobble(self.song_id)
 
+
+class _HoverIconFilter(QObject):
+    def __init__(self, btn, normal_icon, hover_icon):
+        super().__init__(btn)
+        self.btn = btn
+        self.normal = normal_icon
+        self.hover = hover_icon
+        btn.installEventFilter(self)
+    def eventFilter(self, obj, event):
+        if obj is self.btn:
+            if event.type() == QEvent.Enter:
+                self.btn.setIcon(self.hover)
+            elif event.type() == QEvent.Leave:
+                self.btn.setIcon(self.normal)
+        return super().eventFilter(obj, event)
 
 class MainWindowPlayback:
     def setup_player_ui(self):
@@ -112,12 +156,16 @@ class MainWindowPlayback:
         self.btn_like.clicked.connect(self.toggle_like_current_song)
         left_layout.addWidget(self.btn_like)
         
-        self.btn_lyrics = QPushButton("🎙️")
+        self.btn_lyrics = QPushButton("")
         self.btn_lyrics.setObjectName("likeBtn") 
         self.btn_lyrics.setToolTip(self.text("lyrics"))
         self.btn_lyrics.setCursor(Qt.PointingHandCursor)
         self.btn_lyrics.setFixedWidth(36)
         self.btn_lyrics.clicked.connect(self.toggle_lyrics_view)
+        from pathlib import Path
+        _img = Path(__file__).parent / "img"
+        self.btn_lyrics.setIcon(_colored_icon(_img / "microphone.svg", "#94A3B8", "#FFFFFF"))
+        self.btn_lyrics.setIconSize(QSize(20, 20))
         left_layout.addWidget(self.btn_lyrics)
         
         player_bar_layout.addWidget(left_widget)
@@ -132,11 +180,11 @@ class MainWindowPlayback:
         controls_layout.setSpacing(14)
         controls_layout.setAlignment(Qt.AlignCenter)
         
-        self.btn_shuffle = QPushButton("⤨")
-        self.btn_prev = QPushButton("◀◀")
-        self.btn_play = QPushButton("▶")
-        self.btn_next = QPushButton("▶▶")
-        self.btn_repeat = QPushButton("⟲ / RPT")
+        self.btn_shuffle = QPushButton("")
+        self.btn_prev = QPushButton("")
+        self.btn_play = QPushButton("")
+        self.btn_next = QPushButton("")
+        self.btn_repeat = QPushButton("RPT")
         self.btn_shuffle.setToolTip(self.text("shuffle"))
         self.btn_prev.setToolTip(self.text("previous"))
         self.btn_play.setToolTip(self.text("play"))
@@ -157,6 +205,19 @@ class MainWindowPlayback:
         self.btn_prev.setFixedSize(44, 40)
         self.btn_next.setFixedSize(44, 40)
         self.btn_play.setFixedSize(48, 48)
+
+        from pathlib import Path
+        _img = Path(__file__).parent / "img"
+        self.btn_shuffle.setIcon(_colored_icon(_img / "shuffle.svg", "#94A3B8", "#FFFFFF"))
+        self.btn_prev.setIcon(_colored_icon(_img / "previous.svg", "#94A3B8", "#FFFFFF"))
+        self.btn_play.setIcon(QIcon(str(_img / "play.svg")))
+        self.btn_next.setIcon(_colored_icon(_img / "next.svg", "#94A3B8", "#FFFFFF"))
+        for b in (self.btn_shuffle, self.btn_prev, self.btn_play, self.btn_next):
+            b.setIconSize(QSize(20, 20))
+        self._hf_shuffle = _HoverIconFilter(self.btn_shuffle, _colored_icon(_img / 'shuffle.svg', '#94A3B8', '#94A3B8'), _colored_icon(_img / 'shuffle.svg', '#FFFFFF', '#FFFFFF'))
+        self._hf_prev = _HoverIconFilter(self.btn_prev, _colored_icon(_img / 'previous.svg', '#94A3B8', '#94A3B8'), _colored_icon(_img / 'previous.svg', '#FFFFFF', '#FFFFFF'))
+        self._hf_next = _HoverIconFilter(self.btn_next, _colored_icon(_img / 'next.svg', '#94A3B8', '#94A3B8'), _colored_icon(_img / 'next.svg', '#FFFFFF', '#FFFFFF'))
+        self._hf_lyrics = _HoverIconFilter(self.btn_lyrics, _colored_icon(_img / 'microphone.svg', '#94A3B8', '#94A3B8'), _colored_icon(_img / 'microphone.svg', '#FFFFFF', '#FFFFFF'))
         
         self.btn_play.clicked.connect(self.player.toggle_play_pause)
         self.btn_next.clicked.connect(self.player.next)
@@ -592,11 +653,12 @@ class MainWindowPlayback:
         self.big_time_total.setText(total_time)
     def update_play_buttons(self, state):
         playing = state == QMediaPlayer.PlayingState
-        text = "❚❚" if playing else "▶"
         tooltip = self.text("pause") if playing else self.text("play")
-        self.btn_play.setText(text)
+        from pathlib import Path
+        _img = Path(__file__).parent / "img"
+        self.btn_play.setIcon(_colored_icon(_img / ("pause.svg" if playing else "play.svg"), "#000000", "#000000"))
         self.btn_play.setToolTip(tooltip)
-        self.big_play_button.setText(text)
+        self.big_play_button.setText("❚❚" if playing else "▶")
         self.big_play_button.setToolTip(tooltip)
         if self.taskbar_controls:
             self.taskbar_controls.set_playing(playing)

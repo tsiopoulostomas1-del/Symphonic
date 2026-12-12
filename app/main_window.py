@@ -670,6 +670,10 @@ class MainWindow(MainWindowUI, MainWindowLibrary, MainWindowPlayback, QMainWindo
             self.switch_view(2)
     def toggle_shuffle(self):
         active = self.player.toggle_shuffle()
+        from pathlib import Path
+        _img = Path(__file__).parent / "img"
+        from app.window_playback import _colored_icon
+        self.btn_shuffle.setIcon(_colored_icon(_img / "shuffle.svg", self.accent_color if active else "#94A3B8", "#FFFFFF"))
         self.btn_shuffle.setStyleSheet(
             f"color: {self.accent_color};" if active else "color: #64748B;"
         )

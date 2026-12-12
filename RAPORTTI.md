@@ -244,3 +244,9 @@ Korjattu muutama bugi & error ja myös lisätty muutama asia, kuten:
 - Korjattu albumien kuvien muotoilua.
 
 - Lisätty Windows ja Linux tuki Play, pause, next, previous näppäinten toimiminen näppäimistöön.
+
+### 12.12.2026
+
+    OSA 14
+
+Lisätty SVG kuvat emojien tilalle kuten mikrofoni, edellinen, seuraava + muutama muu. window_playback.py rivi 157 korvattu QPushButtonissa emojit QIconiin, joka lukee tiedoston polusta kuvan ja renderöi sen oikein.
