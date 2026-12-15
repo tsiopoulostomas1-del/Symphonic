@@ -13,6 +13,10 @@ env/
 build/
 dist/
 *.spec
+DEBIAN
+debian
+package-root
+symphonic_1.0.0_amd64.deb
 
 # IDE
 .vscode/
@@ -24,6 +28,7 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Käyttäjän omat asetukset
+# my own configs
 config.json
 *.log
+
